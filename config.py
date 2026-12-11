@@ -49,7 +49,8 @@ _default_colors_str = _get_str_env("DEFAULT_NAME_COLORS", "#5865F2, #EB459E, #FE
 DEFAULT_HEX_COLORS: List[str] = [c.strip() for c in _default_colors_str.split(",") if c.strip()]
 
 # --- Cloud & Web Health Check Settings ---
-PORT: int = _get_int_env("PORT", 8080)
+# Pterodactyl Panel cấp cổng qua SERVER_PORT (allocation); cloud khác dùng PORT.
+PORT: int = _get_int_env("SERVER_PORT", _get_int_env("PORT", 3000))
 ENABLE_HEALTH_SERVER: bool = _get_bool_env("ENABLE_HEALTH_SERVER", True)
 
 # Số lượng tác vụ AI Transcription được chạy song song tối đa (chống tràn RAM / OOM trên Cloud)
@@ -60,6 +61,9 @@ PRELOAD_MODEL_ON_STARTUP: bool = _get_bool_env("PRELOAD_MODEL_ON_STARTUP", True)
 
 # Số luồng CPU sử dụng cho tính toán PyTorch khi chạy trên CPU
 CPU_THREADS: int = _get_int_env("CPU_THREADS", 0)
+
+# Thời gian model ở trong RAM sau lần dùng cuối trước khi tự "ngủ" (unload) để tiết kiệm RAM
+MODEL_IDLE_TIMEOUT_MINUTES: int = _get_int_env("MODEL_IDLE_TIMEOUT_MINUTES", 120)
 
 # --- Hardware / Device Settings ---
 CONFIGURED_DEVICE: str = _get_str_env("DEVICE", "auto").lower()

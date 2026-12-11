@@ -1,8 +1,8 @@
-# 🎹 Vitl Piano Discord Bot (Hybrid Architecture: Node.js + Python AI Core)
+# 🎹 Vitl Piano Discord Bot (Python 3.12 — discord.py + Transkun AI)
 
-Discord Bot chuyên nghiệp sử dụng kiến trúc lai đa ngôn ngữ hiện đại:
-- **Node.js (discord.js v14)**: Xử lý tương tác Discord Gateway, Slash Commands (`/transcript`, `/setstyle`), Web Health Server và tùy biến Display Name Styles.
-- **Python 3.12 (PyTorch & Transkun AI)**: Lõi AI Microservice xử lý phân tích và chuyển đổi âm thanh sang tệp **MIDI (.mid)** chất lượng cao với khả năng tăng tốc phần cứng GPU NVIDIA CUDA.
+Discord Bot chuyên nghiệp, **100% Python**, chạy trong **một tiến trình duy nhất**:
+- **discord.py v2 (app commands)**: Slash Commands (`/transcript`, `/setstyle`, `/fonts`), tùy biến Display Name Styles và Web Health Server tuỳ chọn.
+- **PyTorch & Transkun AI**: Phân tích và chuyển đổi âm thanh sang tệp **MIDI (.mid)** chất lượng cao, tăng tốc bằng GPU NVIDIA CUDA khi có.
 
 Dự án đã được **tối ưu hóa toàn diện cho việc triển khai trên Cloud (Docker, Railway, Render, Fly.io, Koyeb, VPS, GPU Cloud)** và hỗ trợ chạy hoàn toàn tự động qua **GitHub Actions**.
 
@@ -13,22 +13,17 @@ Dự án đã được **tối ưu hóa toàn diện cho việc triển khai tr�
 ```text
 ┌─────────────────────────────────────────────────────────────┐
 │                       DISCORD CLIENT                        │
-│             (/transcript, /setstyle, Embeds)                │
+│          (/transcript, /setstyle, /fonts, Embeds)           │
 └──────────────────────────────┬──────────────────────────────┘
                                │ Discord Gateway / REST v10
 ┌──────────────────────────────▼──────────────────────────────┐
-│                  NODE.JS BOT (discord.js v14)               │
-│  - Slash Commands Handler (/transcript, /setstyle)          │
-│  - Web Health Check Server (Port 8080)                      │
+│                 PYTHON BOT (main.py — discord.py v2)        │
+│  - Slash Commands: /transcript, /setstyle, /fonts           │
 │  - Display Name Styles (Font, Effect, Gradient)             │
-└──────────────────────────────┬──────────────────────────────┘
-                               │ Async HTTP REST (JSON / Multipart)
-┌──────────────────────────────▼──────────────────────────────┐
-│                 PYTHON AI CORE (Transkun Server)            │
-│  - Audio Fetcher (pytubefix, scdl SoundCloud, Spotify)      │
+│  - Audio Fetcher (yt-dlp, pytubefix, scdl, Spotify)         │
 │  - QueueManager (Semaphore chống OOM trên Cloud)            │
 │  - Transkun Neural Network Inference (GPU CUDA / CPU)       │
-│  - Memory Cleanup (gc.collect + torch.cuda.empty_cache)     │
+│  - Web Health Server tuỳ chọn (/health, /status, /ping)     │
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -46,60 +41,62 @@ Hỗ trợ tùy biến font chữ, hiệu ứng và dải màu (gradient) cho bi
 
 ---
 
-## 🚀 Khởi chạy dự án
+## 🚀 Khởi chạy (Python thuần)
 
-### Cách 1: Chạy bằng script đồng thời (Khuyên dùng)
+Yêu cầu: **Python 3.10+**, **FFmpeg** (kèm `ffprobe`).
+
 ```bash
-# 1. Cài đặt dependencies Python
 pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements.txt
 
-# 2. Cài đặt dependencies Node.js
-npm install
-
-# 3. Khởi chạy cả 2 dịch vụ
-npm run start:all
-# hoặc: ./start.sh
+cp .env.example .env     # rồi điền DISCORD_BOT_TOKEN
+python main.py           # hoặc ./start.sh
 ```
 
-### Cách 2: Chạy độc lập từng dịch vụ (Development)
-```bash
-# Terminal 1: Chạy Python AI Core Server (Lắng nghe tại port 5000)
-npm run ai-server
-# hoặc: python3 ai_core/server.py
+Bot chạy AI (Transkun) **ngay trong tiến trình** — không cần service AI Core riêng, không cần Node.js.
 
-# Terminal 2: Chạy Node.js Discord Bot
-npm start
-# hoặc: node src/index.js
-```
+### Biến môi trường (cloud chung)
+
+| Biến | Mặc định | Ý nghĩa |
+|---|---|---|
+| `DISCORD_BOT_TOKEN` | — | **Bắt buộc** |
+| `DEVICE` | `auto` | Đặt `cpu` nếu máy không có GPU NVIDIA |
+| `ENABLE_HEALTH_SERVER` | `true` | Mở HTTP `/health`, `/status`, `/ping` để PaaS health-check; `false` = bot chạy thuần Discord, không mở cổng |
+| `PORT` | `3000` | Cổng web health server; tự dùng `SERVER_PORT` nếu có (Pterodactyl) |
+| `MAX_CONCURRENT_JOBS` | `1` | Giữ `1` nếu RAM < 4GB |
 
 ---
 
-## 🐙 Hướng dẫn chạy Bot qua GitHub Actions
+## 🐧 Pterodactyl Panel (egg Python)
 
-Dự án tích hợp sẵn 3 Workflows chuẩn trong thư mục `.github/workflows/`:
-1. **`run-bot.yml`**: Chạy trực tiếp Bot trên máy ảo GitHub Actions Runner (Miễn phí, tự động khởi động lại sau mỗi chu kỳ 5 tiếng).
-2. **`ci.yml`**: Tự động chạy bộ kiểm thử Unit & Integration Tests (cả Node.js và Python) khi có push/pull request.
-3. **`docker-publish.yml`**: Tự động build và đẩy image Docker lên GitHub Container Registry (GHCR).
+Bot là **Python thuần** nên chạy trực tiếp bằng egg **Python 3.11/3.12** — không cần Node, không cần server AI riêng.
 
-### Các bước thiết lập chạy Bot trên GitHub Actions:
+| Startup Variable | Giá trị |
+|---|---|
+| Startup Command | `python main.py` (hoặc `./start.sh`) |
+| `DISCORD_BOT_TOKEN` | token bot |
+| `ENABLE_HEALTH_SERVER` | `true` |
+| `DEVICE` | `cpu` |
+| `PRELOAD_MODEL_ON_STARTUP` | `false` (tải model ở request đầu) |
+| `MAX_CONCURRENT_JOBS` | `1` |
 
-#### Bước 1: Thêm Discord Token vào GitHub Secrets
-1. Truy cập vào kho lưu trữ (Repository) của bạn trên GitHub.
-2. Vào tab **Settings** -> **Secrets and variables** -> **Actions**.
-3. Nhấn **New repository secret** và thêm các biến:
-   - **Tên**: `DISCORD_BOT_TOKEN`
-   - **Giá trị**: Điền Token Discord Bot của bạn.
-4. *(Tùy chọn)* Thêm các secret khác nếu cần:
-   - `GUILD_ID`: ID Server của bạn để đồng bộ slash commands ngay lập tức.
-   - `DEFAULT_FONT_ID`: ID kiểu chữ mặc định (1-12).
-   - `DEFAULT_EFFECT_ID`: ID hiệu ứng mặc định (1-6).
-   - `DEFAULT_NAME_COLORS`: Dải màu mặc định (ví dụ: `#5865F2, #EB459E, #FEE75C`).
+Bot tự bind cổng `SERVER_PORT` mà panel cấp → mở `http://<ip>:<port>/health` để xem trạng thái.
 
-#### Bước 2: Kích hoạt chạy Bot
-1. Vào tab **Actions** trên GitHub.
-2. Tại cột bên trái, chọn workflow **Run Vitl Piano Discord Bot**.
-3. Nhấn nút **Run workflow** -> Chọn nhánh `main` -> Nhấn nút xanh **Run workflow**.
+Cài dependency (qua Console/SSH của server), cần **≥ 2GB RAM + ~3GB disk** cho PyTorch CPU:
+```bash
+pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+pip install -r requirements.txt
+```
+
+Lưu ý:
+- Cần **FFmpeg/ffprobe** trong egg (đa số egg Python có sẵn; nếu thiếu thì cài thêm hoặc dùng egg kèm FFmpeg).
+- Có GPU NVIDIA: dùng egg CUDA và đặt `DEVICE=cuda`.
+
+---
+
+## 🐙 CI
+
+`.github/workflows/ci.yml` chạy test Python trên mỗi push/pull request vào `main`.
 
 ---
 
@@ -136,14 +133,6 @@ Dự án tích hợp sẵn 3 Workflows chuẩn trong thư mục `.github/workflo
 
 ## 🧪 Kiểm thử tự động (Unit & Integration Tests)
 
-Chạy toàn bộ bộ test kiểm thử tự động của cả 2 ngôn ngữ:
 ```bash
-# Chạy cả Node.js và Python tests
-npm test
-
-# Chạy riêng Node.js tests
-node --test tests/node_tests.test.js
-
-# Chạy riêng Python tests
 python3 -m unittest discover tests
 ```

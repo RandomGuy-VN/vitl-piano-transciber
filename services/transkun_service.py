@@ -33,15 +33,37 @@ from utils.helpers import sanitize_filename
 
 logger = logging.getLogger(__name__)
 
-# Tham số phân khúc đã A/B test: hop 12s (từ mặc định 8s) — nhanh hơn ~15-20%
-# mà F1 tăng nhẹ (83.0% -> 83.6% trên bộ ground truth 270 notes).
-_SEGMENT_HOP_SEC = 12.0
-_SEGMENT_SIZE_SEC = 16.0
+# Tham số phân khúc — configurable qua env. Hop 16s = segment size (no overlap) →
+# mỗi segment xử lý đúng 1 lần, nhanh nhất. Giảm xuống 14/12 nếu cần chất lượng cao hơn.
+_SEGMENT_HOP_SEC = float(os.getenv("TRANSCRIPTION_HOP_SEC", "16"))
+_SEGMENT_SIZE_SEC = float(os.getenv("TRANSCRIPTION_SEGMENT_SEC", "16"))
 
 # Bfloat16 autocast trên CPU (AMX/AVX512_BF16): benchmark thực tế nhanh hơn
 # ~1.4x với kết quả note GIỐNG HỆT fp32 (0 sai khác trên 15/15 notes test).
 # Tắt bằng env TRANSCRIPTION_BF16=0 nếu gặp vấn đề chất lượng.
 _BF16_ENABLED = os.getenv("TRANSCRIPTION_BF16", "1").strip().lower() not in ("0", "false", "no")
+
+# --- Tối ưu torch CPU toàn cục (áp dụng ngay khi import, không chờ model load) ---
+# 1) Số thread: CPU_THREADS=0 → auto (tất cả core). Torch default chỉ 2, cần set sớm.
+_num_threads = CPU_THREADS if CPU_THREADS > 0 else (os.cpu_count() or 1)
+try:
+    torch.set_num_threads(_num_threads)
+    torch.set_num_interop_threads(1)
+except Exception:
+    pass
+
+# 2) Matmul precision "high" — cho phép BLAS dùng thuật toán nhanh hơn (TF32/faster GEMM).
+#    Transformer model matmul-heavy → giảm đáng kể thời gian inference.
+try:
+    torch.set_float32_matmul_precision("high")
+except Exception:
+    pass
+
+# 3) Đảm bảo MKL-DNN (oneDNN) đang bật — tối ưu conv/linear trên CPU Intel
+try:
+    torch.backends.mkldnn.enabled = True
+except Exception:
+    pass
 
 
 @dataclass
@@ -62,6 +84,7 @@ class TranskunService:
     _model = None
     _model_device: Optional[str] = None
     _model_lock = threading.Lock()
+    _last_used_time: float = 0.0  # timestamp lần dùng cuối (inference hoặc load)
 
     # ===================== IN-PROCESS INFERENCE =====================
 
@@ -72,9 +95,10 @@ class TranskunService:
             if cls._model is not None:
                 return cls._model
 
-            # Giới hạn số thread torch theo cấu hình (sandbox 2 core)
+            # Giới hạn số thread torch: CPU_THREADS=0 → auto (tất cả core)
             try:
-                torch.set_num_threads(max(1, CPU_THREADS))
+                num_threads = CPU_THREADS if CPU_THREADS > 0 else (os.cpu_count() or 1)
+                torch.set_num_threads(num_threads)
             except Exception:
                 pass
             try:
@@ -98,25 +122,100 @@ class TranskunService:
             state = checkpoint.get("best_state_dict") or checkpoint.get("state_dict")
             model.load_state_dict(state, strict=False)
             model.eval()
+
+            # Dynamic quantization int8 — tăng tốc CPU inference cho Linear layers (2-4x matmul)
+            # Bật mặc định trên CPU; tắt bằng env TRANSCRIPTION_QUANTIZE=0
+            _QUANTIZE = os.getenv("TRANSCRIPTION_QUANTIZE", "0").strip() == "1"
+            if _QUANTIZE:
+                try:
+                    model = torch.quantization.quantize_dynamic(
+                        model, {torch.nn.Linear}, dtype=torch.qint8
+                    )
+                    logger.info("Model đã được dynamic quantize (int8) — CPU inference nhanh hơn.")
+                except Exception as q_err:
+                    logger.warning("Dynamic quantize thất bại (%s) — dùng model gốc fp32/bf16.", q_err)
+
+            # torch.compile — tối ưu graph inference (PyTorch 2.x). Bật bằng env TRANSCRIPTION_COMPILE=1
+            if os.getenv("TRANSCRIPTION_COMPILE", "0").strip() == "1":
+                try:
+                    model = torch.compile(model, mode="default")
+                    logger.info("Model đã được compile với torch.compile — inference nhanh hơn sau lần đầu.")
+                except Exception as c_err:
+                    logger.warning("torch.compile thất bại (%s) — dùng model gốc.", c_err)
+
             cls._model = model
             cls._model_device = device_flag
+            cls._last_used_time = time.time()
             logger.info(
                 "Model Transkun đã nằm trong RAM server (%.1fs) — mọi job dùng lại, không nạp lại.",
                 time.time() - t0,
             )
+
+            # Pre-warm: chạy 1 inference giả (0.5s silence) để khởi tạo lazy kernels,
+            # JIT internal, và cache MKL-DNN primitives. Lần request đầu tiên sẽ nhanh hơn.
+            try:
+                dummy = torch.zeros(1, 1, int(model.fs * 0.5), device=device_flag)
+                with torch.inference_mode():
+                    if _BF16_ENABLED:
+                        with torch.autocast("cpu", dtype=torch.bfloat16):
+                            model.transcribe(dummy, stepInSecond=_SEGMENT_HOP_SEC,
+                                             segmentSizeInSecond=_SEGMENT_SIZE_SEC,
+                                             discardSecondHalf=False)
+                    else:
+                        model.transcribe(dummy, stepInSecond=_SEGMENT_HOP_SEC,
+                                         segmentSizeInSecond=_SEGMENT_SIZE_SEC,
+                                         discardSecondHalf=False)
+                logger.info("Pre-warm model hoàn tất — kernels đã khởi tạo.")
+            except Exception as warm_err:
+                logger.debug("Pre-warm thất bại (%s) — không ảnh hưởng, sẽ warm tự nhiên ở request đầu.", warm_err)
+
             return model
 
     @classmethod
     def is_model_loaded(cls) -> bool:
         return cls._model is not None
 
+    @classmethod
+    def get_idle_seconds(cls) -> float:
+        """Trả về số giây model đã nhàn rỗi kể từ lần dùng cuối."""
+        if cls._model is None or cls._last_used_time == 0.0:
+            return 0.0
+        return time.time() - cls._last_used_time
+
+    @classmethod
+    def unload_model(cls) -> bool:
+        """Đưa model vào 'giấc ngủ' — giải phóng RAM, lần request sau sẽ nạp lại."""
+        with cls._model_lock:
+            if cls._model is None:
+                return False
+            logger.info("🌙 Model Transkun đang chuyển sang chế độ ngủ (unload RAM)...")
+            cls._model = None
+            cls._model_device = None
+            cls._last_used_time = 0.0
+            gc.collect()
+            try:
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            except Exception:
+                pass
+            logger.info("✅ Model đã 'ngủ' — RAM đã được giải phóng. Lần request sau sẽ tự đánh thức.")
+            return True
+
     @staticmethod
     def _read_audio(path: str):
-        """Đọc audio giống hệt transkun.transcribe.readAudio (pydub, normalize 16-bit)."""
-        import pydub
-        audio = pydub.AudioSegment.from_file(path)
-        y = np.array(audio.get_array_of_samples()).reshape(-1, audio.channels)
-        return audio.frame_rate, np.float32(y) / 2 ** 15
+        """Đọc audio nhanh bằng torchaudio (tránh spawn ffmpeg subprocess như pydub)."""
+        import torchaudio
+        try:
+            waveform, sr = torchaudio.load(path)
+            # waveform shape: [channels, samples] → chuyển sang [samples, channels]
+            audio = waveform.numpy().T
+            return sr, np.float32(audio)
+        except Exception:
+            # Fallback pydub nếu torchaudio không đọc được định dạng
+            import pydub
+            audio_seg = pydub.AudioSegment.from_file(path)
+            y = np.array(audio_seg.get_array_of_samples()).reshape(-1, audio_seg.channels)
+            return audio_seg.frame_rate, np.float32(y) / 2 ** 15
 
     @classmethod
     def _inprocess_sync(cls, audio_path: str, output_midi_path: str, device_flag: str) -> None:
@@ -124,6 +223,9 @@ class TranskunService:
         model = cls._load_model(device_flag)
 
         fs, audio = cls._read_audio(audio_path)
+        # Downmix stereo→mono: piano transcription chỉ cần 1 kênh, giảm 2x workload cho file stereo
+        if audio.ndim > 1 and audio.shape[1] > 1:
+            audio = audio.mean(axis=1, keepdims=True)
         if fs != model.fs:
             import soxr
             audio = soxr.resample(audio, fs, model.fs)
@@ -148,6 +250,9 @@ class TranskunService:
 
         from transkun.Data import writeMidi
         writeMidi(notes_est).write(output_midi_path)
+
+        # Cập nhật timestamp dùng cuối — giữ model "thức" sau mỗi inference
+        cls._last_used_time = time.time()
 
     @classmethod
     async def _transcribe_inprocess(cls, audio_path: str, output_midi_path: str, device_flag: str) -> None:

@@ -8,8 +8,7 @@ Cách dùng:
     python3 scripts/daemonize.py <log_file> <cmd> [args...]
 
 Ví dụ:
-    python3 scripts/daemonize.py /tmp/ai_core.log .venv/bin/python ai_core/server.py
-    python3 scripts/daemonize.py /tmp/bot.log node src/index.js
+    python3 scripts/daemonize.py /tmp/bot.log .venv/bin/python main.py
 
 LƯU Ý: Chạy lệnh này từ thư mục dự án — tiến trình con kế thừa cwd hiện tại
 (cần thiết vì config.py load_dotenv() tìm .env theo cwd).

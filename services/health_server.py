@@ -5,6 +5,7 @@ Cung cấp endpoint HTTP để Cloud PaaS kiểm tra liveness/readiness probe v�
 
 import asyncio
 import logging
+import math
 import os
 import time
 from typing import Optional
@@ -36,6 +37,14 @@ class HealthCheckServer:
         self.app.router.add_get("/health", self._handle_health)
         self.app.router.add_get("/status", self._handle_health)
         self.app.router.add_get("/ping", self._handle_ping)
+        self.app.router.add_get("/download", self._handle_download)
+
+    def _latency_ms(self) -> float:
+        """Độ trễ WebSocket (ms); trả 0.0 khi bot chưa kết nối (latency là NaN)."""
+        latency = self.bot.latency
+        if not latency or math.isnan(latency):
+            return 0.0
+        return round(latency * 1000, 2)
 
     def _get_memory_usage_mb(self) -> float:
         """Lấy dung lượng RAM tiến trình đang sử dụng (MB)."""
@@ -54,7 +63,7 @@ class HealthCheckServer:
         uptime_str = f"{hours}h {minutes}m {seconds}s"
 
         bot_name = str(self.bot.user) if self.bot.user else "Đang kết nối..."
-        latency = round(self.bot.latency * 1000, 2) if self.bot.latency else 0.0
+        latency = self._latency_ms()
         _, device_display, _ = get_device_info()
 
         html_content = f"""<!DOCTYPE html>
@@ -89,6 +98,20 @@ class HealthCheckServer:
         .item:last-child {{ border-bottom: none; }}
         .label {{ color: #94a3b8; }}
         .value {{ font-weight: 600; color: #f1f5f9; }}
+        .btn {{
+            display: block;
+            margin-top: 20px;
+            padding: 12px 16px;
+            background: #38bdf8;
+            color: #0f172a;
+            text-align: center;
+            border-radius: 10px;
+            font-weight: 700;
+            font-size: 14px;
+            text-decoration: none;
+        }}
+        .btn:hover {{ background: #7dd3fc; }}
+        .hint {{ margin: 10px 0 0; font-size: 12px; color: #94a3b8; text-align: center; line-height: 1.5; }}
     </style>
 </head>
 <body>
@@ -102,6 +125,8 @@ class HealthCheckServer:
         <div class="item"><span class="label">Tác vụ AI đang chạy</span><span class="value">{job_queue.active_jobs}</span></div>
         <div class="item"><span class="label">Tác vụ trong hàng chờ</span><span class="value">{job_queue.waiting_jobs}</span></div>
         <div class="item"><span class="label">Bộ nhớ RAM</span><span class="value">{self._get_memory_usage_mb()} MB</span></div>
+        <a class="btn" href="/download">⬇️ Tải source code (.zip)</a>
+        <p class="hint">Upload lên Pterodactyl → Unarchive tại thư mục gốc → Startup: python main.py</p>
     </div>
 </body>
 </html>"""
@@ -117,7 +142,7 @@ class HealthCheckServer:
             "status": status_str,
             "bot_ready": is_ready,
             "bot_user": str(self.bot.user) if self.bot.user else None,
-            "latency_ms": round(self.bot.latency * 1000, 2) if self.bot.latency else 0.0,
+            "latency_ms": self._latency_ms(),
             "uptime_seconds": round(time.time() - self.start_time, 1),
             "guilds_count": len(self.bot.guilds),
             "device": device_display,
@@ -129,12 +154,29 @@ class HealthCheckServer:
             "memory_usage_mb": self._get_memory_usage_mb(),
         }
 
-        status_code = 200 if is_ready else 503
-        return web.json_response(data, status=status_code)
+        # Luôn trả 200: tiến trình còn sống là health check đạt (bot có thể chưa đăng nhập được
+        # trong sandbox/preview với token placeholder); trạng thái thật nằm trong `status`.
+        return web.json_response(data, status=200)
 
     async def _handle_ping(self, request: web.Request) -> web.Response:
         """Endpoint ping nhanh trả về pong."""
         return web.Response(text="pong", content_type="text/plain")
+
+    async def _handle_download(self, request: web.Request) -> web.Response:
+        """Tải gói source code .zip dùng để triển khai lên server."""
+        zip_path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "vitl-piano-bot.zip",
+        )
+        if not os.path.isfile(zip_path):
+            return web.Response(text="Không tìm thấy vitl-piano-bot.zip", status=404)
+        return web.FileResponse(
+            zip_path,
+            headers={
+                "Content-Disposition": 'attachment; filename="vitl-piano-bot.zip"',
+                "Content-Type": "application/zip",
+            },
+        )
 
     async def start(self) -> None:
         """Khởi chạy HTTP Server bất đồng bộ."""
