@@ -45,88 +45,37 @@ Hỗ trợ tùy biến font chữ, hiệu ứng và dải màu (gradient) cho bi
 
 ---
 
-## 🚀 Khởi chạy dự án
+## 🚀 Khởi chạy (native — chỉ cần code + `npm start`)
 
-### Cách 1: Chạy bằng script đồng thời (Khuyên dùng)
+Yêu cầu: **Python 3.10+**, **Node.js 20+**, **FFmpeg** (kèm `ffprobe`).
+
 ```bash
-# 1. Cài đặt dependencies Python
+npm install                                                      # dependencies Node.js
 pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
-pip install -r requirements.txt
+pip install -r requirements.txt                                  # dependencies Python (AI Core)
 
-# 2. Cài đặt dependencies Node.js
-npm install
-
-# 3. Khởi chạy cả 2 dịch vụ
-npm run start:all
-# hoặc: ./start.sh
+cp .env.example .env     # rồi điền DISCORD_BOT_TOKEN
+npm start                # chạy Python AI Core (port 5000) + Discord Bot
 ```
 
-### Cách 2: Chạy độc lập từng dịch vụ (Development)
-```bash
-# Terminal 1: Chạy Python AI Core Server (Lắng nghe tại port 5000)
-npm run ai-server
-# hoặc: python3 ai_core/server.py
+`npm start` gọi `start.sh`: khởi động AI Core ở nền, đợi `/health` sẵn sàng rồi chạy bot.
+Chạy riêng từng phần khi debug: `npm run ai-server` (AI Core) và `npm run bot` (bot).
 
-# Terminal 2: Chạy Node.js Discord Bot
-npm start
-# hoặc: node src/index.js
-```
+### Biến môi trường (cloud chung)
 
-### Cách 3: Triển khai trên VPS riêng (Ubuntu Server)
-
-Chạy bot trực tiếp bằng Python + Node.js (không Docker) và đăng ký thành **systemd service**
-để tự khởi động cùng máy. Hướng dẫn đầy đủ: **[docs/UBUNTU-VPS.md](docs/UBUNTU-VPS.md)**.
-
-```bash
-# Trong thư mục gốc dự án
-bash deploy/ubuntu/setup.sh                  # Cài dependencies (thêm --cuda nếu có GPU NVIDIA)
-bash deploy/ubuntu/run-manual.sh             # Chạy thử để kiểm tra
-sudo bash deploy/ubuntu/install-services.sh  # Cài systemd service (tự khởi động, tự chạy lại)
-```
-
-> Đang dùng **Windows Server**? Xem **[docs/WINDOWS-SERVER-2025.md](docs/WINDOWS-SERVER-2025.md)**
-> và các script `.ps1` trong `deploy/windows/`.
-
-### Cách 4: Triển khai trên Alpine Linux (Docker)
-
-> ⚠️ **Alpine không chạy native được**: PyTorch chỉ phát hành wheel cho glibc (manylinux),
-> không có bản musl, và kho Alpine cũng không có `py3-torch`. Vì vậy trên Alpine phải chạy
-> bằng container (image Debian/glibc). Hướng dẫn: **[docs/ALPINE-VPS.md](docs/ALPINE-VPS.md)**.
-
-```sh
-sudo sh deploy/alpine/setup.sh   # cài Docker + build + chạy
-```
-
-Đóng gói lại file `.zip` để phát hành: `python3 scripts/build_release.py`
-→ sinh ra `release/vitl-piano-bot-vps-v<version>.zip`.
+| Biến | Mặc định | Ý nghĩa |
+|---|---|---|
+| `DISCORD_BOT_TOKEN` | — | **Bắt buộc** |
+| `DEVICE` | `auto` | Đặt `cpu` nếu máy không có GPU NVIDIA |
+| `ENABLE_HEALTH_SERVER` | `false` | `true` = mở HTTP `/health` (port `PORT`) để PaaS health-check; tắt thì bot chạy thuần Discord |
+| `PORT` | `3000` | Cổng web health server (chỉ dùng khi bật `ENABLE_HEALTH_SERVER`) |
+| `MAX_CONCURRENT_JOBS` | `1` | Giữ `1` nếu RAM < 4GB |
 
 ---
 
-## 🐙 Hướng dẫn chạy Bot qua GitHub Actions
+## 🐙 CI
 
-Dự án tích hợp sẵn 3 Workflows chuẩn trong thư mục `.github/workflows/`:
-1. **`run-bot.yml`**: Chạy trực tiếp Bot trên máy ảo GitHub Actions Runner (Miễn phí, tự động khởi động lại sau mỗi chu kỳ 5 tiếng).
-2. **`ci.yml`**: Tự động chạy bộ kiểm thử Unit & Integration Tests (cả Node.js và Python) khi có push/pull request.
-3. **`docker-publish.yml`**: Tự động build và đẩy image Docker lên GitHub Container Registry (GHCR).
-
-### Các bước thiết lập chạy Bot trên GitHub Actions:
-
-#### Bước 1: Thêm Discord Token vào GitHub Secrets
-1. Truy cập vào kho lưu trữ (Repository) của bạn trên GitHub.
-2. Vào tab **Settings** -> **Secrets and variables** -> **Actions**.
-3. Nhấn **New repository secret** và thêm các biến:
-   - **Tên**: `DISCORD_BOT_TOKEN`
-   - **Giá trị**: Điền Token Discord Bot của bạn.
-4. *(Tùy chọn)* Thêm các secret khác nếu cần:
-   - `GUILD_ID`: ID Server của bạn để đồng bộ slash commands ngay lập tức.
-   - `DEFAULT_FONT_ID`: ID kiểu chữ mặc định (1-12).
-   - `DEFAULT_EFFECT_ID`: ID hiệu ứng mặc định (1-6).
-   - `DEFAULT_NAME_COLORS`: Dải màu mặc định (ví dụ: `#5865F2, #EB459E, #FEE75C`).
-
-#### Bước 2: Kích hoạt chạy Bot
-1. Vào tab **Actions** trên GitHub.
-2. Tại cột bên trái, chọn workflow **Run Vitl Piano Discord Bot**.
-3. Nhấn nút **Run workflow** -> Chọn nhánh `main` -> Nhấn nút xanh **Run workflow**.
+`.github/workflows/ci.yml` chạy test Node.js + Python trên mỗi push/pull request vào `main`.
 
 ---
 

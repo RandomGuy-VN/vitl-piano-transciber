@@ -1,16 +1,23 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # ==============================================================================
-# Script khởi chạy đồng thời Python AI Core và Node.js Discord Bot
+# Khởi chạy đồng thời Python AI Core + Node.js Discord Bot.
+# Đây là entrypoint của `npm start` — chạy được trên mọi cloud/VPS có sẵn
+# Python 3.10+ và Node.js 20 (không cần Docker, không cần bash).
 # ==============================================================================
-set -e
+set -eu
 
-# Xác định đường dẫn Python Virtual Environment nếu có
-if [ -d ".venv" ]; then
-    PYTHON_BIN=".venv/bin/python"
-elif command -v python3 &>/dev/null; then
-    PYTHON_BIN="python3"
-else
-    PYTHON_BIN="python"
+PYTHON_BIN="python3"
+if [ -x ".venv/bin/python" ]; then
+  PYTHON_BIN=".venv/bin/python"
+fi
+
+if ! command -v "$PYTHON_BIN" >/dev/null 2>&1; then
+  echo "LOI: khong tim thay python3 (can Python 3.10+)." >&2
+  exit 1
+fi
+if ! command -v node >/dev/null 2>&1; then
+  echo "LOI: khong tim thay node (can Node.js 20+)." >&2
+  exit 1
 fi
 
 echo "================================================================="
@@ -19,36 +26,32 @@ echo "================================================================="
 
 # 1. Khởi chạy Python AI Core dưới nền
 echo "[1/2] Đang khởi chạy Python AI Core Server (Transkun)..."
-$PYTHON_BIN ai_core/server.py &
+"$PYTHON_BIN" ai_core/server.py &
 AI_PID=$!
 
-# Bắt tín hiệu ngắt để dừng cả 2 tiến trình sạch sẽ
 cleanup() {
-    echo "Đang dừng các tiến trình con..."
-    if [ -n "$AI_PID" ]; then
-        kill "$AI_PID" 2>/dev/null || true
-    fi
-    exit 0
+  echo "Đang dừng các tiến trình con..."
+  kill "$AI_PID" 2>/dev/null || true
+  exit 0
 }
-trap cleanup SIGINT SIGTERM EXIT
+trap cleanup INT TERM
 
 # Đợi AI Core sẵn sàng (tối đa 15 giây)
 echo "Đang chờ Python AI Core khởi động trên cổng 5000..."
-MAX_TRIES=30
 COUNT=0
-while [ $COUNT -lt $MAX_TRIES ]; do
-    if curl -s http://127.0.0.1:5000/health >/dev/null 2>&1; then
-        echo "✅ Python AI Core đã sẵn sàng!"
-        break
-    fi
-    sleep 0.5
-    COUNT=$((COUNT + 1))
+while [ "$COUNT" -lt 30 ]; do
+  if "$PYTHON_BIN" -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=2).read()" >/dev/null 2>&1; then
+    echo "✅ Python AI Core đã sẵn sàng!"
+    break
+  fi
+  sleep 0.5
+  COUNT=$((COUNT + 1))
 done
 
-if [ $COUNT -eq $MAX_TRIES ]; then
-    echo "⚠️ Cảnh báo: AI Core chưa phản hồi sau 15 giây, tiếp tục khởi động Node.js Bot..."
+if [ "$COUNT" -ge 30 ]; then
+  echo "⚠️ Cảnh báo: AI Core chưa phản hồi sau 15 giây, tiếp tục khởi động Node.js Bot..."
 fi
 
-# 2. Khởi chạy Node.js Discord Bot
+# 2. Khởi chạy Node.js Discord Bot (tiến trình chính của container)
 echo "[2/2] Đang khởi động Node.js Discord Bot..."
 node src/index.js

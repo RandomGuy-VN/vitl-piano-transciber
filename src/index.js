@@ -2,9 +2,9 @@
  * Điểm khởi chạy chính (Entrypoint) cho Vitl Piano Discord Bot (Node.js).
  * Tích hợp discord.js v14, Slash Commands và giao tiếp với Python AI Core.
  *
- * LƯU Ý: Bot chạy thuần Discord — KHÔNG mở cổng HTTP nào khi triển khai trên VPS riêng.
- * Web Health Server chỉ tồn tại như một tiện ích CHỈ dành cho môi trường preview
- * của Base44 (khi biến môi trường BASE44_PREVIEW_MODE=1).
+ * LƯU Ý: Mặc định bot chạy thuần Discord — KHÔNG mở cổng HTTP nào.
+ * Web Health Server chỉ bật khi BASE44_PREVIEW_MODE=1 (sandbox Base44)
+ * hoặc khi đặt ENABLE_HEALTH_SERVER=true (cloud/PaaS cần health check).
  */
 
 import http from "node:http";
@@ -33,10 +33,11 @@ const TOKEN = (process.env.DISCORD_BOT_TOKEN || "").trim();
 const GUILD_ID = (process.env.GUILD_ID || "").trim();
 const ENABLE_AUTO_STYLE = (process.env.ENABLE_AUTO_STYLE || "true").toLowerCase() === "true";
 
-// Web Health Server CHỈ chạy trong môi trường preview của Base44 (BASE44_PREVIEW_MODE=1).
-// Trên VPS riêng cờ này không được đặt → bot hoạt động thuần Discord, không mở cổng HTTP nào.
+// Web Health Server bật khi: preview Base44 (BASE44_PREVIEW_MODE=1)
+// hoặc khi cloud/PaaS đặt ENABLE_HEALTH_SERVER=true. Mặc định: không mở cổng nào.
 const PORT = parseInt(process.env.PORT || "3000", 10);
-const ENABLE_HEALTH_SERVER = process.env.BASE44_PREVIEW_MODE === "1";
+const ENABLE_HEALTH_SERVER =
+  process.env.BASE44_PREVIEW_MODE === "1" || process.env.ENABLE_HEALTH_SERVER === "true";
 
 if (!TOKEN) {
   logger.error("LỖI: Chưa tìm thấy biến môi trường DISCORD_BOT_TOKEN!");
@@ -79,7 +80,9 @@ if (ENABLE_HEALTH_SERVER) {
         <head><title>Vitl Piano Bot Dashboard</title></head>
         <body style="font-family: sans-serif; background: #0f172a; color: #f8fafc; padding: 2rem;">
           <h1>🎹 Vitl Piano Bot Dashboard (Node.js + Python AI)</h1>
-          <p>Bot Status: <strong>ONLINE</strong> (Ping: ${client.ws.ping}ms)</p>
+          <p>Bot Status: <strong>${client.user ? "ONLINE" : "OFFLINE (chưa đăng nhập)"}</strong>${
+            Number.isFinite(client.ws.ping) && client.ws.ping > 0 ? ` (Ping: ${client.ws.ping}ms)` : ""
+          }</p>
           <p>Guilds: <strong>${client.guilds.cache.size}</strong></p>
           <p><a href="/health" style="color: #38bdf8;">Xem chi tiết JSON Health</a></p>
         </body>
@@ -89,7 +92,7 @@ if (ENABLE_HEALTH_SERVER) {
   });
 
   healthServer.listen(PORT, () => {
-    logger.info(`[Base44 preview] Web Health Server đang lắng nghe trên cổng ${PORT}`);
+    logger.info(`Web Health Server đang lắng nghe trên cổng ${PORT}`);
   });
 }
 
@@ -257,5 +260,11 @@ process.on("SIGTERM", () => handleShutdown("SIGTERM"));
 // Khởi chạy Bot
 client.login(TOKEN).catch((err) => {
   logger.error("Lỗi đăng nhập Discord Bot:", err);
+  // Trong sandbox preview, token có thể là placeholder: giữ Web Health Server sống
+  // để dashboard/preview vẫn tải được thay vì thoát tiến trình.
+  if (process.env.BASE44_PREVIEW_MODE === "1" && healthServer) {
+    logger.warn("Chế độ preview: giữ Web Health Server hoạt động (bot chưa đăng nhập được).");
+    return;
+  }
   process.exit(1);
 });
