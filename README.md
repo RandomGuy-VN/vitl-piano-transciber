@@ -68,8 +68,52 @@ Chạy riêng từng phần khi debug: `npm run ai-server` (AI Core) và `npm ru
 | `DISCORD_BOT_TOKEN` | — | **Bắt buộc** |
 | `DEVICE` | `auto` | Đặt `cpu` nếu máy không có GPU NVIDIA |
 | `ENABLE_HEALTH_SERVER` | `false` | `true` = mở HTTP `/health` (port `PORT`) để PaaS health-check; tắt thì bot chạy thuần Discord |
-| `PORT` | `3000` | Cổng web health server (chỉ dùng khi bật `ENABLE_HEALTH_SERVER`) |
+| `PORT` | `3000` | Cổng web health server (chỉ dùng khi bật `ENABLE_HEALTH_SERVER`); tự dùng `SERVER_PORT` nếu có |
+| `AI_CORE_URL` | `http://127.0.0.1:5000` | Địa chỉ AI Core; trỏ ra ngoài localhost thì bot bỏ qua AI Core cục bộ |
+| `SKIP_AI_CORE` | `false` | `true` = chỉ chạy bot, không spawn Python AI Core (dùng cho egg Node.js) |
 | `MAX_CONCURRENT_JOBS` | `1` | Giữ `1` nếu RAM < 4GB |
+
+---
+
+## 🐧 Pterodactyl Panel (egg Node.js)
+
+Egg **Node.js** của Pterodactyl chỉ có Node — không có Python/PyTorch, nên **không thể** chạy Transkun AI
+trong cùng server đó. Cách chạy chuẩn: **1 server cho bot (egg Node.js) + 1 server cho AI Core (egg Python)**.
+
+**Server 1 — Bot (egg Node.js, generic):**
+
+| Startup Variable | Giá trị |
+|---|---|
+| Startup Command | `npm start` |
+| `DISCORD_BOT_TOKEN` | token bot |
+| `SKIP_AI_CORE` | `true` |
+| `AI_CORE_URL` | `http://<ip-ai-core>:<port-ai-core>` |
+| `ENABLE_HEALTH_SERVER` | `true` (để panel/uptime check được) |
+| `DEVICE` | `cpu` |
+
+Bot tự bind cổng `SERVER_PORT` mà panel cấp (không cần set `PORT`).
+
+**Server 2 — AI Core (egg Python 3.11/3.12):**
+
+| Startup Variable | Giá trị |
+|---|---|
+| Startup Command | `python ai_core/server.py` |
+| `AI_CORE_HOST` | `0.0.0.0` (bắt buộc, mặc định chỉ nghe localhost) |
+| `AI_CORE_PORT` | `SERVER_PORT` (cổng allocation của server này) |
+| `DEVICE` | `cpu` |
+| `PRELOAD_MODEL_ON_STARTUP` | `false` (tải model ở request đầu) |
+| `MAX_CONCURRENT_JOBS` | `1` |
+
+Cài dependency cho server AI Core (qua console/SSH của panel), cần **≥ 2GB RAM + ~3GB disk** cho PyTorch CPU:
+```bash
+pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+pip install -r requirements.txt
+```
+
+Lưu ý:
+- AI Core **không có xác thực** — chỉ mở cổng trong mạng riêng/VPN, hoặc chặn IP lạ bằng firewall.
+- Bot không cần FFmpeg; **AI Core cần FFmpeg/ffprobe** (egg Python thường không kèm → cài thêm hoặc dùng egg có sẵn FFmpeg).
+- Muốn tất cả trong 1 server duy nhất thì phải dùng egg tự build (Python + Node + PyTorch) hoặc Docker.
 
 ---
 

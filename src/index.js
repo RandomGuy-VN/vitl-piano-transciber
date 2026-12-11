@@ -35,7 +35,8 @@ const ENABLE_AUTO_STYLE = (process.env.ENABLE_AUTO_STYLE || "true").toLowerCase(
 
 // Web Health Server bật khi: preview Base44 (BASE44_PREVIEW_MODE=1)
 // hoặc khi cloud/PaaS đặt ENABLE_HEALTH_SERVER=true. Mặc định: không mở cổng nào.
-const PORT = parseInt(process.env.PORT || "3000", 10);
+// Pterodactyl Panel cấp cổng qua SERVER_PORT (allocation); cloud khác dùng PORT.
+const PORT = parseInt(process.env.SERVER_PORT || process.env.PORT || "3000", 10);
 const ENABLE_HEALTH_SERVER =
   process.env.BASE44_PREVIEW_MODE === "1" || process.env.ENABLE_HEALTH_SERVER === "true";
 
@@ -91,8 +92,8 @@ if (ENABLE_HEALTH_SERVER) {
     }
   });
 
-  healthServer.listen(PORT, () => {
-    logger.info(`Web Health Server đang lắng nghe trên cổng ${PORT}`);
+  healthServer.listen(PORT, "0.0.0.0", () => {
+    logger.info(`Web Health Server đang lắng nghe trên cổng ${PORT} (0.0.0.0)`);
   });
 }
 
