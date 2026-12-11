@@ -10,6 +10,7 @@ from discord.ext import commands
 
 from services.style_service import (
     update_bot_name_style,
+    save_style_config,
     FONT_NAMES,
     EFFECT_NAMES,
     resolve_font_id,
@@ -160,6 +161,14 @@ class StyleCog(commands.Cog):
             )
 
             if result.get("success"):
+                save_style_config(
+                    font_id=chosen_font_id,
+                    effect_id=chosen_effect_id,
+                    hex_colors=colors,
+                    scope="global" if all_guilds else "guild",
+                    guild_id=None if all_guilds else interaction.guild_id,
+                )
+
                 embed = discord.Embed(
                     title="✨ Cập nhật Style Tên Bot thành công!",
                     description="Tên hiển thị của Bot đã được đồng bộ với phong cách hiển thị mới theo Discord Display Name Styles API.",

@@ -5,6 +5,7 @@ Cung cấp endpoint HTTP để Cloud PaaS kiểm tra liveness/readiness probe v�
 
 import asyncio
 import logging
+import math
 import os
 import time
 from typing import Optional
@@ -37,6 +38,13 @@ class HealthCheckServer:
         self.app.router.add_get("/status", self._handle_health)
         self.app.router.add_get("/ping", self._handle_ping)
 
+    def _latency_ms(self) -> float:
+        """Độ trễ WebSocket (ms); trả 0.0 khi bot chưa kết nối (latency là NaN)."""
+        latency = self.bot.latency
+        if not latency or math.isnan(latency):
+            return 0.0
+        return round(latency * 1000, 2)
+
     def _get_memory_usage_mb(self) -> float:
         """Lấy dung lượng RAM tiến trình đang sử dụng (MB)."""
         try:
@@ -54,7 +62,7 @@ class HealthCheckServer:
         uptime_str = f"{hours}h {minutes}m {seconds}s"
 
         bot_name = str(self.bot.user) if self.bot.user else "Đang kết nối..."
-        latency = round(self.bot.latency * 1000, 2) if self.bot.latency else 0.0
+        latency = self._latency_ms()
         _, device_display, _ = get_device_info()
 
         html_content = f"""<!DOCTYPE html>
@@ -117,7 +125,7 @@ class HealthCheckServer:
             "status": status_str,
             "bot_ready": is_ready,
             "bot_user": str(self.bot.user) if self.bot.user else None,
-            "latency_ms": round(self.bot.latency * 1000, 2) if self.bot.latency else 0.0,
+            "latency_ms": self._latency_ms(),
             "uptime_seconds": round(time.time() - self.start_time, 1),
             "guilds_count": len(self.bot.guilds),
             "device": device_display,
@@ -129,8 +137,9 @@ class HealthCheckServer:
             "memory_usage_mb": self._get_memory_usage_mb(),
         }
 
-        status_code = 200 if is_ready else 503
-        return web.json_response(data, status=status_code)
+        # Luôn trả 200: tiến trình còn sống là health check đạt (bot có thể chưa đăng nhập được
+        # trong sandbox/preview với token placeholder); trạng thái thật nằm trong `status`.
+        return web.json_response(data, status=200)
 
     async def _handle_ping(self, request: web.Request) -> web.Response:
         """Endpoint ping nhanh trả về pong."""

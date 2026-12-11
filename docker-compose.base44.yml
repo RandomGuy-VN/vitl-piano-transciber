@@ -8,10 +8,8 @@ services:
     ports:
       - "3000:3000"
     volumes:
-      # Bind-mount source code cho live reload
+      # Bind-mount source code (sửa file là restart service để áp dụng)
       - .:/app
-      # Anonymous volume giữ node_modules từ Docker build, không bị ghi đè bởi host
-      - /app/node_modules
     environment:
       # Bot chạy trên cổng 3000 cho preview
       - PORT=3000
@@ -28,8 +26,6 @@ services:
       - TRANSCRIPTION_SEGMENT_SEC=16
       - TRANSCRIPTION_QUANTIZE=0
       - TRANSCRIPTION_COMPILE=0
-      - AI_CORE_HOST=127.0.0.1
-      - AI_CORE_PORT=5000
       # Base44 sandbox flag — bật Web Health Server CHỈ trong môi trường preview
       - BASE44_PREVIEW_MODE=1
     env_file:
@@ -41,4 +37,4 @@ services:
       timeout: 5s
       start_period: 40s
       retries: 3
-    command: ["bash", "/app/scripts/start.dev.sh"]
+    command: ["python3", "-u", "main.py"]

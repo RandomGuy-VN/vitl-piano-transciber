@@ -28,7 +28,7 @@ from config import (
 )
 from services.health_server import HealthCheckServer
 from services.model_manager import ModelManager
-from services.style_service import update_bot_name_style
+from services.style_service import update_bot_name_style, load_style_config
 from utils.logger import setup_logger
 
 # Khởi tạo hệ thống log
@@ -148,17 +148,31 @@ class VitlPianoBot(commands.Bot):
         await self.change_presence(status=discord.Status.online, activity=activity)
 
         # 5. Tự động áp dụng Style Tên Bot (Font, Effect, Gradient) khi khởi động nếu được bật
+        # Ưu tiên style đã lưu từ lần /setstyle cuối (data/style_config.json), sau đó mới tới .env
         if ENABLE_AUTO_STYLE and self.guilds:
-            logger.info("Đang tự động áp dụng Style Tên Bot (Font: %d, Effect: %d, Colors: %s)...",
-                        DEFAULT_FONT_ID, DEFAULT_EFFECT_ID, DEFAULT_HEX_COLORS)
+            saved_style = load_style_config()
+            font_id = saved_style.get("fontId", DEFAULT_FONT_ID) if saved_style else DEFAULT_FONT_ID
+            effect_id = saved_style.get("effectId", DEFAULT_EFFECT_ID) if saved_style else DEFAULT_EFFECT_ID
+            hex_colors = (saved_style.get("colors") or DEFAULT_HEX_COLORS) if saved_style else DEFAULT_HEX_COLORS
+            style_guild_id = (
+                saved_style.get("guildId")
+                if saved_style and saved_style.get("scope") == "guild" and saved_style.get("guildId")
+                else None
+            )
+            logger.info(
+                "Đang tự động áp dụng Style Tên Bot %s(Font: %s, Effect: %s, Colors: %s)...",
+                "(đã lưu) " if saved_style else "(mặc định từ .env) ",
+                font_id, effect_id, hex_colors,
+            )
             try:
                 # Chờ 1 giây để gateway ổn định kết nối
                 await asyncio.sleep(1.0)
                 style_res = await update_bot_name_style(
                     bot=self,
-                    font_id=DEFAULT_FONT_ID,
-                    effect_id=DEFAULT_EFFECT_ID,
-                    hex_colors=DEFAULT_HEX_COLORS
+                    guild_id=style_guild_id,
+                    font_id=font_id,
+                    effect_id=effect_id,
+                    hex_colors=hex_colors
                 )
                 if style_res.get("success"):
                     logger.info("-> Tự động cập nhật Style Tên Bot thành công trên %d/%d servers!",
@@ -169,6 +183,16 @@ class VitlPianoBot(commands.Bot):
                 logger.warning("Không thể tự động áp dụng Style Tên Bot trong on_ready: %s", style_err)
 
         logger.info("=" * 60)
+
+
+async def _serve_offline(bot: VitlPianoBot) -> None:
+    """Sandbox/preview: giữ Web Health Server sống dù bot chưa đăng nhập được (token placeholder)."""
+    server = HealthCheckServer(bot, port=PORT)
+    await server.start()
+    try:
+        await asyncio.Event().wait()
+    finally:
+        await server.stop()
 
 
 def main() -> None:
@@ -185,6 +209,15 @@ def main() -> None:
     try:
         bot.run(DISCORD_BOT_TOKEN, log_handler=None)
     except discord.LoginFailure:
+        if os.getenv("BASE44_PREVIEW_MODE") == "1":
+            logger.warning(
+                "Chế độ preview: giữ Web Health Server hoạt động (bot chưa đăng nhập được)."
+            )
+            try:
+                asyncio.run(_serve_offline(bot))
+            except KeyboardInterrupt:
+                pass
+            return
         logger.critical("LỖI: Token Discord không hợp lệ. Vui lòng kiểm tra lại DISCORD_BOT_TOKEN.")
         sys.exit(1)
     except Exception as exc:

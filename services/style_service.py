@@ -4,7 +4,9 @@ Sử dụng Discord REST API v10 endpoint: PATCH /users/@me/guilds/{guild_id}/me
 """
 
 import asyncio
+import json
 import logging
+import os
 import re
 from typing import Optional, List, Dict, Any, Union
 import aiohttp
@@ -13,6 +15,48 @@ import discord
 from config import DISCORD_BOT_TOKEN
 
 logger = logging.getLogger(__name__)
+
+# File lưu style hiện tại để lần khởi động sau tự áp dụng lại
+STYLE_CONFIG_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "style_config.json"
+)
+
+
+def load_style_config() -> Optional[Dict[str, Any]]:
+    """Đọc style đã lưu trong data/style_config.json (None nếu chưa có hoặc file hỏng)."""
+    try:
+        with open(STYLE_CONFIG_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else None
+    except FileNotFoundError:
+        return None
+    except Exception as exc:
+        logger.warning("Không đọc được %s: %s", STYLE_CONFIG_PATH, exc)
+        return None
+
+
+def save_style_config(
+    font_id: int,
+    effect_id: int,
+    hex_colors: Union[List[str], str, None],
+    scope: str = "global",
+    guild_id: Optional[int] = None,
+) -> None:
+    """Lưu style vừa áp dụng vào data/style_config.json để tự động dùng lại khi khởi động."""
+    colors = [f"#{c:06X}" for c in parse_hex_colors(hex_colors)]
+    payload = {
+        "fontId": resolve_font_id(font_id),
+        "effectId": resolve_effect_id(effect_id),
+        "colors": colors,
+        "scope": scope,
+        "guildId": int(guild_id) if guild_id else None,
+    }
+    try:
+        os.makedirs(os.path.dirname(STYLE_CONFIG_PATH), exist_ok=True)
+        with open(STYLE_CONFIG_PATH, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+    except Exception as exc:
+        logger.warning("Không ghi được %s: %s", STYLE_CONFIG_PATH, exc)
 
 # Danh sách tên hiệu ứng và font chữ trực quan để hiển thị cho người dùng
 FONT_NAMES: Dict[int, str] = {

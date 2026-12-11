@@ -1,8 +1,8 @@
-# 🎹 Vitl Piano Discord Bot (Hybrid Architecture: Node.js + Python AI Core)
+# 🎹 Vitl Piano Discord Bot (Python 3.12 — discord.py + Transkun AI)
 
-Discord Bot chuyên nghiệp sử dụng kiến trúc lai đa ngôn ngữ hiện đại:
-- **Node.js (discord.js v14)**: Xử lý tương tác Discord Gateway, Slash Commands (`/transcript`, `/setstyle`) và tùy biến Display Name Styles. Bot không mở cổng HTTP nào khi chạy trên VPS riêng.
-- **Python 3.12 (PyTorch & Transkun AI)**: Lõi AI Microservice xử lý phân tích và chuyển đổi âm thanh sang tệp **MIDI (.mid)** chất lượng cao với khả năng tăng tốc phần cứng GPU NVIDIA CUDA.
+Discord Bot chuyên nghiệp, **100% Python**, chạy trong **một tiến trình duy nhất**:
+- **discord.py v2 (app commands)**: Slash Commands (`/transcript`, `/setstyle`, `/fonts`), tùy biến Display Name Styles và Web Health Server tuỳ chọn.
+- **PyTorch & Transkun AI**: Phân tích và chuyển đổi âm thanh sang tệp **MIDI (.mid)** chất lượng cao, tăng tốc bằng GPU NVIDIA CUDA khi có.
 
 Dự án đã được **tối ưu hóa toàn diện cho việc triển khai trên Cloud (Docker, Railway, Render, Fly.io, Koyeb, VPS, GPU Cloud)** và hỗ trợ chạy hoàn toàn tự động qua **GitHub Actions**.
 
@@ -13,21 +13,17 @@ Dự án đã được **tối ưu hóa toàn diện cho việc triển khai tr�
 ```text
 ┌─────────────────────────────────────────────────────────────┐
 │                       DISCORD CLIENT                        │
-│             (/transcript, /setstyle, Embeds)                │
+│          (/transcript, /setstyle, /fonts, Embeds)           │
 └──────────────────────────────┬──────────────────────────────┘
                                │ Discord Gateway / REST v10
 ┌──────────────────────────────▼──────────────────────────────┐
-│                  NODE.JS BOT (discord.js v14)               │
-│  - Slash Commands Handler (/transcript, /setstyle)          │
+│                 PYTHON BOT (main.py — discord.py v2)        │
+│  - Slash Commands: /transcript, /setstyle, /fonts           │
 │  - Display Name Styles (Font, Effect, Gradient)             │
-└──────────────────────────────┬──────────────────────────────┘
-                               │ Async HTTP REST (JSON / Multipart)
-┌──────────────────────────────▼──────────────────────────────┐
-│                 PYTHON AI CORE (Transkun Server)            │
-│  - Audio Fetcher (pytubefix, scdl SoundCloud, Spotify)      │
+│  - Audio Fetcher (yt-dlp, pytubefix, scdl, Spotify)         │
 │  - QueueManager (Semaphore chống OOM trên Cloud)            │
 │  - Transkun Neural Network Inference (GPU CUDA / CPU)       │
-│  - Memory Cleanup (gc.collect + torch.cuda.empty_cache)     │
+│  - Web Health Server tuỳ chọn (/health, /status, /ping)     │
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -45,21 +41,19 @@ Hỗ trợ tùy biến font chữ, hiệu ứng và dải màu (gradient) cho bi
 
 ---
 
-## 🚀 Khởi chạy (native — chỉ cần code + `npm start`)
+## 🚀 Khởi chạy (Python thuần)
 
-Yêu cầu: **Python 3.10+**, **Node.js 20+**, **FFmpeg** (kèm `ffprobe`).
+Yêu cầu: **Python 3.10+**, **FFmpeg** (kèm `ffprobe`).
 
 ```bash
-npm install                                                      # dependencies Node.js
 pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
-pip install -r requirements.txt                                  # dependencies Python (AI Core)
+pip install -r requirements.txt
 
 cp .env.example .env     # rồi điền DISCORD_BOT_TOKEN
-npm start                # chạy Python AI Core (port 5000) + Discord Bot
+python main.py           # hoặc ./start.sh
 ```
 
-`npm start` gọi `start.sh`: khởi động AI Core ở nền, đợi `/health` sẵn sàng rồi chạy bot.
-Chạy riêng từng phần khi debug: `npm run ai-server` (AI Core) và `npm run bot` (bot).
+Bot chạy AI (Transkun) **ngay trong tiến trình** — không cần service AI Core riêng, không cần Node.js.
 
 ### Biến môi trường (cloud chung)
 
@@ -67,59 +61,42 @@ Chạy riêng từng phần khi debug: `npm run ai-server` (AI Core) và `npm ru
 |---|---|---|
 | `DISCORD_BOT_TOKEN` | — | **Bắt buộc** |
 | `DEVICE` | `auto` | Đặt `cpu` nếu máy không có GPU NVIDIA |
-| `ENABLE_HEALTH_SERVER` | `false` | `true` = mở HTTP `/health` (port `PORT`) để PaaS health-check; tắt thì bot chạy thuần Discord |
-| `PORT` | `3000` | Cổng web health server (chỉ dùng khi bật `ENABLE_HEALTH_SERVER`); tự dùng `SERVER_PORT` nếu có |
-| `AI_CORE_URL` | `http://127.0.0.1:5000` | Địa chỉ AI Core; trỏ ra ngoài localhost thì bot bỏ qua AI Core cục bộ |
-| `SKIP_AI_CORE` | `false` | `true` = chỉ chạy bot, không spawn Python AI Core (dùng cho egg Node.js) |
+| `ENABLE_HEALTH_SERVER` | `true` | Mở HTTP `/health`, `/status`, `/ping` để PaaS health-check; `false` = bot chạy thuần Discord, không mở cổng |
+| `PORT` | `3000` | Cổng web health server; tự dùng `SERVER_PORT` nếu có (Pterodactyl) |
 | `MAX_CONCURRENT_JOBS` | `1` | Giữ `1` nếu RAM < 4GB |
 
 ---
 
-## 🐧 Pterodactyl Panel (egg Node.js)
+## 🐧 Pterodactyl Panel (egg Python)
 
-Egg **Node.js** của Pterodactyl chỉ có Node — không có Python/PyTorch, nên **không thể** chạy Transkun AI
-trong cùng server đó. Cách chạy chuẩn: **1 server cho bot (egg Node.js) + 1 server cho AI Core (egg Python)**.
-
-**Server 1 — Bot (egg Node.js, generic):**
+Bot là **Python thuần** nên chạy trực tiếp bằng egg **Python 3.11/3.12** — không cần Node, không cần server AI riêng.
 
 | Startup Variable | Giá trị |
 |---|---|
-| Startup Command | `npm start` |
+| Startup Command | `python main.py` (hoặc `./start.sh`) |
 | `DISCORD_BOT_TOKEN` | token bot |
-| `SKIP_AI_CORE` | `true` |
-| `AI_CORE_URL` | `http://<ip-ai-core>:<port-ai-core>` |
-| `ENABLE_HEALTH_SERVER` | `true` (để panel/uptime check được) |
-| `DEVICE` | `cpu` |
-
-Bot tự bind cổng `SERVER_PORT` mà panel cấp (không cần set `PORT`).
-
-**Server 2 — AI Core (egg Python 3.11/3.12):**
-
-| Startup Variable | Giá trị |
-|---|---|
-| Startup Command | `python ai_core/server.py` |
-| `AI_CORE_HOST` | `0.0.0.0` (bắt buộc, mặc định chỉ nghe localhost) |
-| `AI_CORE_PORT` | `SERVER_PORT` (cổng allocation của server này) |
+| `ENABLE_HEALTH_SERVER` | `true` |
 | `DEVICE` | `cpu` |
 | `PRELOAD_MODEL_ON_STARTUP` | `false` (tải model ở request đầu) |
 | `MAX_CONCURRENT_JOBS` | `1` |
 
-Cài dependency cho server AI Core (qua console/SSH của panel), cần **≥ 2GB RAM + ~3GB disk** cho PyTorch CPU:
+Bot tự bind cổng `SERVER_PORT` mà panel cấp → mở `http://<ip>:<port>/health` để xem trạng thái.
+
+Cài dependency (qua Console/SSH của server), cần **≥ 2GB RAM + ~3GB disk** cho PyTorch CPU:
 ```bash
 pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements.txt
 ```
 
 Lưu ý:
-- AI Core **không có xác thực** — chỉ mở cổng trong mạng riêng/VPN, hoặc chặn IP lạ bằng firewall.
-- Bot không cần FFmpeg; **AI Core cần FFmpeg/ffprobe** (egg Python thường không kèm → cài thêm hoặc dùng egg có sẵn FFmpeg).
-- Muốn tất cả trong 1 server duy nhất thì phải dùng egg tự build (Python + Node + PyTorch) hoặc Docker.
+- Cần **FFmpeg/ffprobe** trong egg (đa số egg Python có sẵn; nếu thiếu thì cài thêm hoặc dùng egg kèm FFmpeg).
+- Có GPU NVIDIA: dùng egg CUDA và đặt `DEVICE=cuda`.
 
 ---
 
 ## 🐙 CI
 
-`.github/workflows/ci.yml` chạy test Node.js + Python trên mỗi push/pull request vào `main`.
+`.github/workflows/ci.yml` chạy test Python trên mỗi push/pull request vào `main`.
 
 ---
 
@@ -156,14 +133,6 @@ Lưu ý:
 
 ## 🧪 Kiểm thử tự động (Unit & Integration Tests)
 
-Chạy toàn bộ bộ test kiểm thử tự động của cả 2 ngôn ngữ:
 ```bash
-# Chạy cả Node.js và Python tests
-npm test
-
-# Chạy riêng Node.js tests
-node --test tests/node_tests.test.js
-
-# Chạy riêng Python tests
 python3 -m unittest discover tests
 ```
